@@ -33,7 +33,7 @@ import pymupdf
 # 打包成单文件 exe 时 __file__ 位于临时解压目录，改用 exe 所在目录
 _SCRIPT_DIR = (Path(sys.executable).resolve().parent
                if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent)
-DEFAULT_PDF = _SCRIPT_DIR.parent / 'Paxinos脑图谱' / 'Paxinos脑图谱(第五版)-示意图.pdf'
+DEFAULT_PDF = _SCRIPT_DIR / 'resources' / 'Paxinos脑图谱(第五版)-示意图.pdf'
 
 FALLBACK_MM_PT = 69.09                  # 每毫米点数（标尺缺失时的兜底值）
 FALLBACK_OUTLINE_RGB = (16, 103, 153)   # 切片轮廓线颜色（深蓝）

@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
   <img src="https://img.shields.io/badge/output-PNG%20%7C%20JSON-brightgreen" alt="output">
-  <a href="https://github.com/the-shop/mitnc/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
+  <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
 <p align="center">
@@ -60,6 +60,14 @@ The page is rendered to a bitmap and pixels matching the colour of the section o
 5. **Select the target**: take the candidate that occurs near the label (within 0.2 mm) and whose centroid is closest to the label. This exploits the convention that atlas labels are printed inside or immediately next to the nucleus. If no suitably sized region is found near the label, the code falls back to "closest centroid" and prints a warning.
 6. **Convert and output**: convert the bounding rectangle and centroid from pixels to millimetres to obtain `ML range / DV range / area / centroid`, and combine them into bregma-centred coordinates `x(ML), y(AP), z(DV)`. The brain-surface height at that ML is reported as well, which gives the depth from the brain surface.
 
+### Region merge (atlas_nucleus.measure_merged)
+
+With "region merge" enabled (`--merge` on the command line) and several abbreviations given, each member is segmented first; on each side the member masks are placed on one common pixel grid and unioned. The union gives the range, the union area and the common centroid, while each member's own area and the sum of member areas are reported too. Overlapping members are not counted twice in the union area. At least two abbreviations are required for `--merge`; passing several abbreviations without `--merge` is an error.
+
+### Page search by abbreviation (atlas_search.search_pdf)
+
+Searches the text layer of every page of the atlas PDF for the abbreviation and returns the page number, figure number, Bregma / Interaural values and the list of labels. The GUI uses it to render each hit page in full into the "search results" pane with the labels boxed. Only figure pages whose bregma value can be read by `page_ap` are kept; if that filter yields no hit but raw text matches exist, the search falls back to unfiltered matching (hits are flagged as non-standard). Hits are grouped in the order of the input abbreviations and sorted by page number within each group.
+
 ---
 
 ## Usage
@@ -68,16 +76,20 @@ The page is rendered to a bitmap and pixels matching the colour of the section o
 python paxinos_auto.py calibrate --page 43                    # calibration only: zero points and residuals
 python paxinos_auto.py outline   --page 43                    # outline extremes
 python paxinos_auto.py nucleus   --page 43 --abbr AD          # measure the nucleus, save image and JSON
+python paxinos_auto.py nucleus   --page 43 --abbr AD AVDM --merge    # region merge
 python paxinos_auto.py all       --page 43 --abbr AD --list   # calibration + outline + nucleus, list candidates
+python paxinos_auto.py find      --abbr AD                    # search every PDF page for the abbreviation
+python paxinos_auto.py find      --abbr AD AVDM --json out/found.json   # several abbreviations, write JSON
 ```
 
 Optional arguments:
 
 | Argument                | Description                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------- |
-| `--pdf`                 | Atlas PDF path; defaults to `Paxinos脑图谱/Paxinos脑图谱(第五版)-示意图.pdf` one level above |
+| `--pdf`                 | Atlas PDF path; defaults to `resources/Paxinos脑图谱(第五版)-示意图.pdf` in this directory |
 | `--page`                | PDF page number (1-based), i.e. the figure number plus 6                                     |
 | `--abbr`                | Nucleus abbreviation, exactly as printed on the page, e.g. `AD`, `MD`, `AVDM`                |
+| `--merge`               | Region merge: measure the abbreviations given to `--abbr` as one region; requires at least two |
 | `--dpi`                 | Render resolution for segmentation, default 900; raise to 1200 for very small regions        |
 | `--window`              | Window radius around the label (mm), default 0.8                                             |
 | `--min-area/--max-area` | Candidate area range (mm²), default 0.01 to 1.5                                              |
@@ -89,6 +101,30 @@ The output directory contains:
 
 - `nucleus_<abbr>_p<page>_<left/right>.png`: the target region coloured, with a 0.5 mm grid and the bounding box overlaid
 - `measure_<abbr>_p<page>.json`: calibration parameters, ranges on both sides, centroids, injection coordinates, candidate list
+- `merge_<abbr1>-<abbr2>_p<page>_<left/right>.png`: the union colouring when merging regions
+- `measure_merge_<abbr1>-<abbr2>_p<page>.json`: merge result (union range, union area, common centroid, member areas, candidate list)
+
+With a region merge (`--merge`) the members are measured as one region: the union range (ML / DV), the union area and the common centroid are reported, together with each member's area and the sum of member areas. Overlapping members are not counted twice in the union area.
+
+The `find` subcommand does not take `--page`; it searches every page of the PDF for the abbreviation and prints one line per hit page:
+
+```text
+AD  第 43 页  Figure 37  Bregma -0.71 mm  标签 2 处
+共扫描 N 页，命中 M 页，用时 T s
+```
+
+The page is the PDF page number, `Figure` is the figure number (page minus 6), and `Bregma -` means bregma could not be read on that page. If the whole PDF has no standard-page match and the search falls back to raw text matching, the line ends with `（非标准页，未按图谱页过滤）` (non-standard page, not filtered by figure page). `--json PATH` writes the full result (including the label boxes and coordinates of each hit) to a JSON file.
+
+When the search fails the command exits with an error; the message gives the same guidance as the error panel in the GUI (the wording may differ slightly). If the PDF path is empty or the PDF is missing or cannot be opened, it asks you to pick the schematic PDF with "Browse…", or to put the file under `resources/` next to the program as `Paxinos脑图谱(第五版)-示意图.pdf`. If the abbreviation is not found anywhere in the PDF, it asks you to check that the abbreviation matches the printed label exactly (case-sensitive; digits and spaces must be typed as printed), that the abbreviation really appears in the schematic atlas, and that the PDF is the 5th-edition schematic one.
+
+### Graphical interface
+
+On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe` and falls back to the system `python`), or run `python paxinos_gui.py`. The full manual is `使用说明.md` / `使用说明.pdf` one level above.
+
+- Three cards on top: **measurement parameters** (atlas PDF, output directory, PDF page, nucleus abbreviation, region merge, run mode), a collapsible **advanced parameters** card (render dpi, window radius, min / max area, list candidates, no save) and an **action bar** (`查找核团` / `开始测量` / `显示详细日志` / `打开输出目录` / `打开临时目录`, with the status on the right).
+- Below, split left/right: the **measurement result** card lists the ML range, DV range and `x (ML) / y (AP) / z (DV)` in left and right columns, with "copy coordinates" and expandable details (area, centroid, brain-surface height, depth); on the right are two tabs, **search results** and **annotated image**, sharing one image viewer (paging, Ctrl+wheel zoom 25%–800%, drag to pan, focus on labels, next label). "Find nucleus" renders hit pages in the search-results tab and fills in the page number; after a measurement the annotated-image tab shows the generated `nucleus_*` / `merge_*` files.
+- Invalid parameters show inline red messages under the input; runtime errors open a non-blocking error panel with a plain-language explanation and expandable technical details; diagnostics are written under `%APPDATA%\PaxinosMeasure\logs\`.
+- Main parameters plus the advanced-panel and log-panel states are stored in `%APPDATA%\PaxinosMeasure\config.json` (old fields remain readable).
 
 ---
 
@@ -108,7 +144,13 @@ The output directory contains:
 | ------------------ | -------------------------------------------------------------------- |
 | `atlas_core.py`    | Text/vector extraction, page calibration, outline extremes, region rendering |
 | `atlas_nucleus.py` | Nucleus connected-component segmentation, region selection, coordinate conversion, annotated image |
-| `paxinos_auto.py`  | Command-line entry point (calibrate / outline / nucleus / all)       |
+| `atlas_search.py`  | Search the whole PDF for pages by abbreviation, full-page rendering and label marking |
+| `paxinos_auto.py`  | Command-line entry point (calibrate / outline / nucleus / all / find) |
+| `paxinos_viewer.py` | Image viewer component shared by the two display panes (search results and annotated image) |
+| `paxinos_gui.py`   | tkinter GUI (result card, two-tab viewer, inline validation, plain-language error panel); shares the measurement logic with the CLI and is the PyInstaller entry point |
+| `gui_theme.py`     | UI theme and widget factories (colours, fonts, cards, field rows, tooltips, icons) |
+| `gui_errors.py`    | Translates exceptions into plain-language error panels and writes diagnostic logs |
+| `run_gui.bat`      | Windows launcher (prefers the Python in `build_env`, falls back to system `python`) |
 | `requirements.txt` | Dependencies: pymupdf, numpy, opencv-python, pillow                  |
 
 ---
@@ -120,8 +162,8 @@ calibration: X0=391.54 pt  YR0=21.10 pt  YB0=421.68 pt  MM=69.08 pt/mm
 outline:     highest point DV_bregma 0.26 / interaural +5.54; at midline 0.42; lowest point DV_bregma 6.01 / interaural -0.21
 AD   left:   ML -0.94 .. -0.49  DV 2.61 .. 3.15  area 0.081 mm²  centroid (-0.70, 2.84)
 AD   right:  ML +0.52 .. +0.94  DV 2.64 .. 3.16  area 0.078 mm²  centroid (+0.70, 2.86)
-     injection: x(ML)=±0.70  y(AP)=-0.71  z(DV)=2.85 mm
-     brain surface at this ML: DV_bregma≈0.3, depth from surface≈2.55 mm
+     injection: x(ML)=±0.70  y(AP)=-0.71  z(DV)=2.85 mm (left 2.84 / right 2.86)
+     brain surface at this ML: DV_bregma≈0.3, depth from surface≈2.56 mm (left 2.57 / right 2.55)
 ```
 
 The values agree with the original manual procedure to within 0.02 mm; the difference comes from where the calibration zero lands on the tick grid (systematic offset between the centres of the ruler numbers and the tick marks).
@@ -132,22 +174,27 @@ The values agree with the original manual procedure to within 0.02 mm; the diffe
 
 ```text
 Paxinos_auto/
-├── atlas_core.py
-├── atlas_nucleus.py
 ├── paxinos_auto.py
 ├── paxinos_gui.py
+├── paxinos_viewer.py
+├── gui_theme.py
+├── gui_errors.py
+├── atlas_core.py
+├── atlas_nucleus.py
+├── atlas_search.py
+├── run_gui.bat
 ├── requirements.txt
 ├── PaxinosMeasure.spec
 ├── .gitignore
 ├── docs/
 │   ├── README.md
 │   ├── README.zh-CN.md
-│   ├── README.fr.md
-│   ├── 使用说明.md
-│   └── 使用说明.pdf
+│   └── README.fr.md
 ├── resources/
 │   └── Paxinos脑图谱(第五版)-示意图.pdf    # to be provided separately, not tracked
 └── output/                                 # generated at runtime
 ```
 
-`build_env/`, `dist/` and `local/` are the local packaging environment and release copy, excluded by `.gitignore`.
+`使用说明.md` and `使用说明.pdf` live one level above (release files) and are not tracked in this repository. No `PaxinosMeasure.exe` is shipped; build one yourself with PyInstaller using `PaxinosMeasure.spec` if needed.
+
+`build_env/` and `dist/` are the local runtime / packaging environment and build output, excluded by `.gitignore`.
