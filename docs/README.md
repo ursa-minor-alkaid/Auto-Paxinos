@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/output-PNG%20%7C%20JSON-brightgreen" alt="output">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
@@ -57,12 +57,21 @@ The page is rendered to a bitmap and pixels matching the colour of the section o
 2. **Render a window**: take a rectangle centred on the label with radius `--window` (default 0.8 mm) and render it at `--dpi` (default 900).
 3. **Build barriers**: the interior of the nucleus is white and its boundary is a solid or dashed line. Non-white pixels are treated as barriers. Dashed lines have gaps (1.44 pt in this atlas), which are closed by morphological dilation with a radius of `gap / 2 + 4` pixels, so that 2K exceeds the gap width.
 4. **Connected components**: label the remaining white space with `connectedComponentsWithStats` and filter by area (`--min-area` to `--max-area`) to obtain candidates.
-5. **Select the target**: take the candidate that occurs near the label (within 0.2 mm) and whose centroid is closest to the label. This exploits the convention that atlas labels are printed inside or immediately next to the nucleus. If no suitably sized region is found near the label, the code falls back to "closest centroid" and prints a warning.
+5. **Select the target**: labels and atlas lines cut one nucleus into several white fragments, and the bounding box of a neighbouring nucleus can also enclose the label point, so candidate ownership is judged from the page text spans rather than by nearest centroid alone:
+   - **Label ownership**: a candidate belongs to the label when its mask distance to the current label is ≤ 0.10 mm (about one character height) and it is not clearly closer to another label (if it is closer to another label by 0.015 mm and still ≤ 0.10 mm from that other label, it is treated as a neighbour's fragment).
+   - **Main block and fragment merging**: the largest owned candidate within 0.10 mm of the label is the main block. Other owned fragments whose area ratio to the main block is 0.2–2.5 and whose mask distance to the current union is ≤ `2k + 4` pixels (k = barrier dilation radius) or which are also within 0.10 mm of the label are merged iteratively; area, range and centroid are computed from the union.
+   - **Fallbacks and warnings**: if the union area exceeds `--max-area`, the code falls back to the main block only with a warning; if no suitable owned block exists near the label, it falls back to the closest-centroid candidate with a warning. Merging fragments emits a warning such as `标签附近有 N 块被线条切开的区域，已合并计算` ("N regions near the label were cut by lines and have been merged").
+   - `_segment` / `measure` / `measure_merged` gained an optional `gap_pt` argument (default `None`, meaning the page's dashed-line barrier parameters); it is not exposed on the CLI or in the GUI. The barrier cannot be disabled: disabling it lets dashed gaps leak and areas explode.
 6. **Convert and output**: convert the bounding rectangle and centroid from pixels to millimetres to obtain `ML range / DV range / area / centroid`, and combine them into bregma-centred coordinates `x(ML), y(AP), z(DV)`. The brain-surface height at that ML is reported as well, which gives the depth from the brain surface.
 
 ### Region merge (atlas_nucleus.measure_merged)
 
 With "region merge" enabled (`--merge` on the command line) and several abbreviations given, each member is segmented first; on each side the member masks are placed on one common pixel grid and unioned. The union gives the range, the union area and the common centroid, while each member's own area and the sum of member areas are reported too. Overlapping members are not counted twice in the union area. At least two abbreviations are required for `--merge`; passing several abbreviations without `--merge` is an error.
+
+- **Envelope range**: the merged range is an **envelope** — the bounding range of the union of the members, including blank space between non-adjacent nuclei; each member's true range is in its entry in the `members` list. Each side entry gains `envelope: true` and `failed_members`; top-level `failed` items gain `side` (`left` / `right`); `missing` still means there is no label for that abbreviation on the page. Existing JSON keys are unchanged, only additions.
+- **Failure visibility**: the result distinguishes "no label on this page for these abbreviations" from "label present but the region could not be segmented" (with side and reason). Even if all members on one side fail, a side entry is still emitted with empty `abbreviations` / `members`, numeric fields `null` and an explanatory warning; the GUI shows a dash instead of silently skipping the side. The CLI prints the two reasons separately, with the left/right side.
+- **Warnings**: the side warning states that the range is the envelope of the union and contains blank space between nuclei, and that the member list gives each member's true range. When same-side members' masks or bounding boxes are too close, the warning appends `与 X 交界处约 … mm 未计入（屏障内缩）` ("about … mm at the boundary with X is not counted (barrier inset)"); the numbers are unchanged. Because the barrier is dilated per member, adjacent nuclei lose about 0.03–0.04 mm at the shared boundary and their area is slightly smaller.
+- **Merged overlay**: in the `merge_*` PNG each member keeps its colour, with its own solid box in the member colour; the union box is now dashed and labelled `包络` (envelope), so the box is not mistaken for a nucleus extent.
 
 ### Page search by abbreviation (atlas_search.search_pdf)
 
@@ -101,10 +110,10 @@ The output directory contains:
 
 - `nucleus_<abbr>_p<page>_<left/right>.png`: the target region coloured, with a 0.5 mm grid and the bounding box overlaid
 - `measure_<abbr>_p<page>.json`: calibration parameters, ranges on both sides, centroids, injection coordinates, candidate list
-- `merge_<abbr1>-<abbr2>_p<page>_<left/right>.png`: the union colouring when merging regions
-- `measure_merge_<abbr1>-<abbr2>_p<page>.json`: merge result (union range, union area, common centroid, member areas, candidate list)
+- `merge_<abbr1>-<abbr2>_p<page>_<left/right>.png`: the merged overlay; each member region is kept in its own colour with a solid box in that colour, and the union envelope is a dashed box labelled `包络` (envelope)
+- `measure_merge_<abbr1>-<abbr2>_p<page>.json`: merge result (union envelope range, union area, common centroid, member areas and member ranges, `envelope`, `failed_members`, `failed[].side`, candidate list)
 
-With a region merge (`--merge`) the members are measured as one region: the union range (ML / DV), the union area and the common centroid are reported, together with each member's area and the sum of member areas. Overlapping members are not counted twice in the union area.
+With a region merge (`--merge`) the members are measured as one region: the union envelope range (ML / DV), the union area and the common centroid are reported, together with each member's area and the sum of member areas. Overlapping members are not counted twice in the union area.
 
 The `find` subcommand does not take `--page`; it searches every page of the PDF for the abbreviation and prints one line per hit page:
 
@@ -122,7 +131,8 @@ When the search fails the command exits with an error; the message gives the sam
 On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe` and falls back to the system `python`), or run `python paxinos_gui.py`. The full manual is `使用说明.md` / `使用说明.pdf` one level above.
 
 - Three cards on top: **measurement parameters** (atlas PDF, output directory, PDF page, nucleus abbreviation, region merge, run mode), a collapsible **advanced parameters** card (render dpi, window radius, min / max area, list candidates, no save) and an **action bar** (`查找核团` / `开始测量` / `显示详细日志` / `打开输出目录` / `打开临时目录`, with the status on the right).
-- Below, split left/right: the **measurement result** card lists the ML range, DV range and `x (ML) / y (AP) / z (DV)` in left and right columns, with "copy coordinates" and expandable details (area, centroid, brain-surface height, depth); on the right are two tabs, **search results** and **annotated image**, sharing one image viewer (paging, Ctrl+wheel zoom 25%–800%, drag to pan, focus on labels, next label). "Find nucleus" renders hit pages in the search-results tab and fills in the page number; after a measurement the annotated-image tab shows the generated `nucleus_*` / `merge_*` files.
+- Below, split left/right: the **measurement result** card lists the ML range, DV range and `x (ML) / y (AP) / z (DV)` in left and right columns, with "copy coordinates" and expandable details (area, centroid, brain-surface height, depth); on the right are two tabs, **search results** and **annotated image**, sharing one image viewer (paging, Ctrl+wheel zoom 25%–800%, drag to pan, focus on labels, next label). "Find nucleus" renders hit pages in the search-results tab and fills in the page number; after a measurement the annotated-image tab shows the generated `nucleus_*` / `merge_*` files. With several abbreviations, "Find nucleus" groups and lists all hits by abbreviation, and initial positioning starts from the first hit page of the first abbreviation.
+- In merge mode the result-card labels become **ML envelope / DV envelope** (Chinese UI: `ML 包络 / DV 包络`), with a tooltip explaining that the envelope includes blank space between nuclei and that member ranges are in the expanded details; the expanded details list each member's actual ML / DV range and area. Single-nucleus labels remain "ML range / DV range". The top of the result card summarises missing-label / segmentation-failure notices, and a side with only failed members safely renders a dash with a notice. The display layer rewrites technical flag names (e.g. `--window`, `--min-area`) into plain UI wording and dedupes by abbreviation, while logs, JSON and CLI output keep the original technical text.
 - Invalid parameters show inline red messages under the input; runtime errors open a non-blocking error panel with a plain-language explanation and expandable technical details; diagnostics are written under `%APPDATA%\PaxinosMeasure\logs\`.
 - Main parameters plus the advanced-panel and log-panel states are stored in `%APPDATA%\PaxinosMeasure\config.json` (old fields remain readable).
 
@@ -135,6 +145,9 @@ On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe
 - The nucleus must be a closed region in the drawing. If a boundary is not drawn or the gap is too large, the region merges with a neighbour and its area becomes abnormally large. In that case use `--list` to inspect the candidates and adjust `--min-area/--max-area`, or measure the adjacent region and correct manually.
 - For nuclei whose labels are drawn outside the nucleus with a leader line, the window centre has to be moved to the nucleus by hand, or the correct region located with `--list`.
 - Area and centroid describe the drawn boundary, not the histological boundary. Use ranges and centroids for plotting and statistics.
+- The merged range is an envelope of the union of its members; it may include blank space between nuclei and is not the extent of any single nucleus. Use the `members` list for each member's true range.
+- Because each member's region is dilated by the dashed-line barrier, adjacent nuclei lose about 0.03–0.04 mm at a shared boundary and their areas are slightly smaller.
+- A nucleus cut into fragments by its label or by atlas lines is merged automatically; if the merged union exceeds `--max-area`, the measurement falls back to the main block only and emits a warning.
 
 ---
 
@@ -143,7 +156,7 @@ On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe
 | File               | Purpose                                                              |
 | ------------------ | -------------------------------------------------------------------- |
 | `atlas_core.py`    | Text/vector extraction, page calibration, outline extremes, region rendering |
-| `atlas_nucleus.py` | Nucleus connected-component segmentation, region selection, coordinate conversion, annotated image |
+| `atlas_nucleus.py` | Nucleus connected-component segmentation, label-ownership block selection and fragment merging, coordinate conversion, merge envelope and member boxes, annotated images |
 | `atlas_search.py`  | Search the whole PDF for pages by abbreviation, full-page rendering and label marking |
 | `paxinos_auto.py`  | Command-line entry point (calibrate / outline / nucleus / all / find) |
 | `paxinos_viewer.py` | Image viewer component shared by the two display panes (search results and annotated image) |

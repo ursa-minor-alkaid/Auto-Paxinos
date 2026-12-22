@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import sys
 import tempfile
 import threading
@@ -106,6 +107,36 @@ def _fmt_range(lo, hi, fmt, unit=''):
         return ('%s .. %s %s' % (fmt % float(lo), fmt % float(hi), unit)).strip()
     except (TypeError, ValueError):
         return '—'
+
+
+_PARAM_DISPLAY_NAMES = {
+    'window': '窗口范围',
+    'min-area': '最小面积',
+    'max-area': '最大面积',
+    'dpi': '分辨率',
+    'page': '页码',
+}
+
+_FRIENDLY_SENTENCE_REPLACEMENTS = (
+    ('窗口内没有合适大小的连通域，建议加大 --window 或调整 --min-area/--max-area',
+     '窗口内没有找到大小合适的区域，可尝试调大「窗口范围」或放宽「面积范围」'),
+)
+
+_PARAM_FLAG_RE = re.compile(r'--([A-Za-z][A-Za-z0-9_-]*)')
+
+
+def _friendly_text(text):
+    """展示层脱敏：把技术参数名与原始报错措辞换成人话（不改数据结构与日志）。"""
+    if text is None:
+        return ''
+    result = str(text)
+    for old, new in _FRIENDLY_SENTENCE_REPLACEMENTS:
+        result = result.replace(old, new)
+    result = _PARAM_FLAG_RE.sub(
+        lambda m: '「%s」' % _PARAM_DISPLAY_NAMES.get(m.group(1), '相关参数'),
+        result)
+    result = result.replace('max_area', '最大面积').replace('min_area', '最小面积')
+    return result
 
 
 def _side_label(side):
@@ -200,7 +231,7 @@ class App:
                         padding=(gui_theme.SPACE_SM, gui_theme.SPACE_XS),
                         font=self._hint_font.name)
 
-        root.title('Paxinos 图谱自动测量')
+        root.title('Paxinos 图谱自动测量 v%s' % cli.__version__)
         try:
             root.configure(bg=gui_theme.COLOR_BG)
         except Exception:
@@ -745,12 +776,79 @@ class App:
         if isinstance(res, dict):
             sides = [s for s in (res.get('sides') or []) if isinstance(s, dict)]
         self._last_result = res if sides else None
+
+        def _top_warning_lines(src):
+            lines = []
+            if not isinstance(src, dict):
+                return lines
+            not_found = src.get('not_found') or []
+            if isinstance(not_found, list) and not_found:
+                lines.append('本页没有这些缩写的标签：%s' % '、'.join(str(a) for a in not_found))
+            failed = src.get('failed') or []
+            if isinstance(failed, list):
+                order = []
+                reasons = {}
+                for item in failed:
+                    if not isinstance(item, dict):
+                        continue
+                    abbr = item.get('abbreviation')
+                    if not abbr:
+                        continue
+                    reason = _friendly_text(item.get('reason') or '-')
+                    if abbr not in reasons:
+                        order.append(abbr)
+                        reasons[abbr] = []
+                    if reason not in reasons[abbr]:
+                        reasons[abbr].append(reason)
+                if order:
+                    distinct = [tuple(reasons[a]) for a in order]
+                    if len(set(distinct)) == 1 and len(distinct[0]) == 1:
+                        lines.append('有标签但未能分割出区域：%s（%s）' % (
+                            '、'.join(order), distinct[0][0]))
+                    else:
+                        parts = []
+                        for abbr in order:
+                            if len(reasons[abbr]) == 1:
+                                parts.append('%s（%s）' % (abbr, reasons[abbr][0]))
+                            else:
+                                parts.append('%s（左右两侧原因不同，详见日志）' % abbr)
+                        lines.append('有标签但未能分割出区域：%s' % '、'.join(parts))
+            return lines
+
+        def _add_top_warnings(src):
+            lines = _top_warning_lines(src)
+            if not lines:
+                return
+            wrap_frame = ttk.Frame(self._result_content, style=gui_theme.STYLE_CARD)
+            wrap_frame.pack(fill='x', pady=(0, gui_theme.SPACE_XS))
+            warn = tk.Label(wrap_frame, text='\n'.join(lines),
+                            bg=gui_theme.COLOR_CARD, fg=gui_theme.COLOR_WARNING,
+                            font=self._hint_font.name, anchor='w', justify='left',
+                            wraplength=gui_theme.SPACE_XXL * 8)
+            warn.pack(fill='x')
+
+            def _rewrap_top(frame=wrap_frame, lbl=warn):
+                try:
+                    if not (frame.winfo_exists() and lbl.winfo_exists()):
+                        return
+                    avail = frame.winfo_width()
+                except Exception:
+                    return
+                if avail <= 1:
+                    return
+                wrap = max(100, avail - 2 * gui_theme.SPACE_SM)
+                if str(lbl.cget('wraplength')) != str(wrap):
+                    lbl.configure(wraplength=wrap)
+
+            self._bind_width_job(wrap_frame, _rewrap_top)
+
         if not sides:
             header = ttk.Frame(self._result_content, style=gui_theme.STYLE_CARD)
             header.pack(fill='x', pady=(0, gui_theme.SPACE_XS))
             tk.Label(header, text='测量结果', bg=gui_theme.COLOR_CARD,
                      fg=gui_theme.COLOR_TEXT, font=self._section_font.name,
                      anchor='w').pack(side='left')
+            _add_top_warnings(res)
             empty = ttk.Frame(self._result_content, style=gui_theme.STYLE_CARD)
             empty.pack(fill='x', pady=(0, gui_theme.SPACE_XS))
             tk.Label(empty, text='暂无测量结果', bg=gui_theme.COLOR_CARD,
@@ -857,6 +955,7 @@ class App:
                 lbl.configure(wraplength=wrap)
 
         self._bind_width_job(info, _rewrap_hint)
+        _add_top_warnings(res)
 
         cols = ttk.Frame(self._result_content, style=gui_theme.STYLE_CARD)
         cols.pack(fill='x')
@@ -958,10 +1057,24 @@ class App:
             self._bind_width_job(block, _rewrap_block)
 
         def add_warning(block, row, side, extras):
+            lines = []
             warning_text = side.get('warning')
-            if not warning_text:
+            if warning_text:
+                lines.append('提示：%s' % _friendly_text(warning_text))
+            failed_members = side.get('failed_members') or []
+            if isinstance(failed_members, list) and not (
+                    warning_text and '未能分割出区域' in warning_text):
+                for member in failed_members:
+                    if not isinstance(member, dict):
+                        continue
+                    abbr = member.get('abbreviation')
+                    if not abbr:
+                        continue
+                    lines.append('有标签但未能分割出区域：%s（%s）' % (
+                        abbr, _friendly_text(member.get('reason') or '-')))
+            if not lines:
                 return
-            warn = tk.Label(block, text='提示：%s' % warning_text,
+            warn = tk.Label(block, text='\n'.join(lines),
                             bg=gui_theme.COLOR_CARD, fg=gui_theme.COLOR_WARNING,
                             font=self._hint_font.name, anchor='w', justify='left',
                             wraplength=gui_theme.SPACE_XXL * 8)
@@ -973,13 +1086,19 @@ class App:
             coord = side.get('coordinate') or {}
             if not isinstance(coord, dict):
                 coord = {}
+            is_envelope = bool(side.get('envelope')) or bool(
+                isinstance(res, dict) and res.get('merged'))
+            envelope_tip = ('这是各成员并集的包络，含核团之间的空白；'
+                            '各成员真实范围见「展开详细指标」中的成员列表')
             items = [
-                ('ML 范围', _fmt_range(side.get('ml_lo'), side.get('ml_hi'),
-                                       '%+.2f', 'mm'),
-                 'ML：内外侧方向坐标（中线为 0），单位 mm'),
-                ('DV 范围', _fmt_range(side.get('dv_lo'), side.get('dv_hi'),
-                                       '%.2f', 'mm'),
-                 'DV_bregma：以 bregma 所在水平面为零点的背腹坐标，向下为正，单位 mm'),
+                ('ML 包络' if is_envelope else 'ML 范围',
+                 _fmt_range(side.get('ml_lo'), side.get('ml_hi'), '%+.2f', 'mm'),
+                 envelope_tip if is_envelope
+                 else 'ML：内外侧方向坐标（中线为 0），单位 mm'),
+                ('DV 包络' if is_envelope else 'DV 范围',
+                 _fmt_range(side.get('dv_lo'), side.get('dv_hi'), '%.2f', 'mm'),
+                 envelope_tip if is_envelope
+                 else 'DV_bregma：以 bregma 所在水平面为零点的背腹坐标，向下为正，单位 mm'),
             ]
             if all(k in coord for k in ('x_ML', 'y_AP', 'z_DV_bregma')):
                 items.extend([
@@ -1011,6 +1130,40 @@ class App:
                  '从该处脑表面起算的进针深度 = 注射点 DV_bregma − 该处脑表面 DV_bregma，单位 mm'),
             ]
 
+        def _fmt_member(value, fmt):
+            if value is None:
+                return '-'
+            try:
+                return fmt % float(value)
+            except (TypeError, ValueError):
+                return '-'
+
+        def add_members(block, row, side, extras):
+            if not side.get('envelope'):
+                return
+            members = side.get('members') or []
+            if not isinstance(members, list):
+                return
+            cur = row
+            for member in members:
+                if not isinstance(member, dict):
+                    continue
+                text = '成员 %s：ML %s..%s mm，DV %s..%s mm，面积 %s mm²' % (
+                    member.get('abbreviation') or '-',
+                    _fmt_member(member.get('ml_lo'), '%+.2f'),
+                    _fmt_member(member.get('ml_hi'), '%+.2f'),
+                    _fmt_member(member.get('dv_lo'), '%.2f'),
+                    _fmt_member(member.get('dv_hi'), '%.2f'),
+                    _fmt_member(member.get('area_mm2'), '%.3f'))
+                lbl = tk.Label(block, text=text, bg=gui_theme.COLOR_CARD,
+                               fg=gui_theme.COLOR_TEXT_SECONDARY,
+                               font=self._body_font.name, anchor='w', justify='left',
+                               wraplength=gui_theme.SPACE_XXL * 8)
+                lbl.grid(row=cur, column=0, columnspan=2, sticky='w',
+                         pady=(gui_theme.SPACE_XS // 2, 0))
+                extras.append(lbl)
+                cur += 1
+
         for idx, side in enumerate(sides):
             cols.columnconfigure(idx, weight=1, uniform='result_side')
             block, pairs, extras, next_row = make_block(
@@ -1023,8 +1176,9 @@ class App:
         detail_cols.pack(fill='x', pady=(gui_theme.SPACE_XS, 0))
         for idx, side in enumerate(sides):
             detail_cols.columnconfigure(idx, weight=1, uniform='result_side')
-            block, pairs, extras, _next_row = make_block(
+            block, pairs, extras, detail_row = make_block(
                 detail_cols, idx, len(sides), side, side_details(side))
+            add_members(block, detail_row, side, extras)
             bind_wrap(block, pairs, extras)
 
         self._detail_btn = tk.Label(self._result_content, text='展开详细指标 ▾',
@@ -1337,6 +1491,7 @@ class App:
                 'label_points': points,
                 'page_no': page_no,
             })
+        # 多个核团时，查找核团以第一个核团为准（初始定位与翻页起点取第一个核团的首个命中页，其余核团仍按缩写分组列出）
         self.search_viewer.set_items(items, start=0)
         self.notebook.select(self.search_tab)
         self.status_var.set('查找完成')

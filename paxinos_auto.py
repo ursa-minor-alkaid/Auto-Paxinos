@@ -36,6 +36,7 @@ import atlas_search as search
 HERE = (Path(sys.executable).resolve().parent
         if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent)
 DEFAULT_OUT = HERE / 'output'
+__version__ = '1.0.0'
 
 
 def parse_abbrs(value):
@@ -82,8 +83,12 @@ def cmd_outline(args):
 
 def _print_coordinate(s):
     """注射坐标、脑表面深度与标注图路径，两种模式共用。"""
-    print('        注射坐标（以 bregma 为原点）: x(ML)=%+.2f  y(AP)=%.2f  z(DV)=%.2f mm' %
-          (s['coordinate']['x_ML'], s['coordinate']['y_AP'], s['coordinate']['z_DV_bregma']))
+    coord = s.get('coordinate')
+    if isinstance(coord, dict) and all(k in coord for k in ('x_ML', 'y_AP', 'z_DV_bregma')):
+        print('        注射坐标（以 bregma 为原点）: x(ML)=%+.2f  y(AP)=%.2f  z(DV)=%+.2f mm' %
+              (coord['x_ML'], coord['y_AP'], coord['z_DV_bregma']))
+    else:
+        print('        注射坐标（以 bregma 为原点）: -')
     if 'depth_from_surface' in s:
         print('        该处脑表面 DV_bregma %.2f，自脑表面起算深度 %.2f mm' %
               (s['brain_surface_dv_bregma'], s['depth_from_surface']))
@@ -118,18 +123,28 @@ def cmd_nucleus(args):
         cal = res['calibration']
         print('脑区合并测量 %s  第 %d 页  (Bregma %s mm, Interaural %s mm)' %
               (' + '.join(res['abbreviations']), args.page, cal['bregma'], cal['interaural']))
-        if res['not_found']:
-            print('  页面上未找到标签: %s' % '、'.join(res['not_found']))
-        for f in res['failed']:
-            print('  %s 未能分割: %s' % (f['abbreviation'], f['reason']))
+        if res.get('not_found'):
+            print('  本页没有这些缩写的标签：%s' % '、'.join(res['not_found']))
+        failed = res.get('failed') or []
+        if failed:
+            print('  有标签但未能分割出区域：%s' % '、'.join(
+                '%s（%s%s）' % (
+                    f.get('abbreviation') or '-',
+                    {'left': '左侧，', 'right': '右侧，'}.get(f.get('side'), ''),
+                    f.get('reason') or '-')
+                for f in failed))
         for s in res['sides']:
-            print('  [%s] 参与合并的脑区: %s' % (s['side'], ', '.join(
+            member_text = ', '.join(
                 '%s(area %.3f mm2, 质心 %+.2f/%.2f)' %
-                (m['abbreviation'], m['area_mm2'], m['ml_c'], m['dv_c']) for m in s['members'])))
-            print('        合并范围: ML %+.2f .. %+.2f   DV_bregma %.2f .. %.2f   并集面积 %.3f mm2'
-                  '   共同质心 (ML %+.2f, DVb %.2f)%s' % (
-                      s['ml_lo'], s['ml_hi'], s['dv_lo'], s['dv_hi'], s['area_mm2'],
-                      s['ml_c'], s['dv_c'], ('  <' + s['warning'] + '>') if s['warning'] else ''))
+                (m['abbreviation'], m['area_mm2'], m['ml_c'], m['dv_c']) for m in s['members'])
+            print('  [%s] 参与合并的脑区: %s' % (s['side'], member_text or '无'))
+            if s.get('ml_lo') is None:
+                print('        合并范围: -')
+            else:
+                print('        合并范围: ML %+.2f .. %+.2f   DV_bregma %.2f .. %.2f   并集面积 %.3f mm2'
+                      '   共同质心 (ML %+.2f, DVb %.2f)%s' % (
+                          s['ml_lo'], s['ml_hi'], s['dv_lo'], s['dv_hi'], s['area_mm2'],
+                          s['ml_c'], s['dv_c'], ('  <' + s['warning'] + '>') if s['warning'] else ''))
             _print_coordinate(s)
             if args.list:
                 for m in s['members']:
@@ -207,6 +222,8 @@ def build_parser():
     common.add_argument('--list', action='store_true', help='列出窗口内全部候选区域')
 
     parser = argparse.ArgumentParser(description='Paxinos 图谱自动测量（标定 / 轮廓极值 / 核团坐标 / 脑区合并）')
+    parser.add_argument('--version', action='version',
+                        version='Paxinos 图谱自动测量 %s' % __version__)
     sub = parser.add_subparsers(dest='cmd')
     for name, fn in (('calibrate', cmd_calibrate), ('outline', cmd_outline),
                      ('nucleus', cmd_nucleus), ('all', cmd_all)):

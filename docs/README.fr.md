@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/output-PNG%20%7C%20JSON-brightgreen" alt="output">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
@@ -57,12 +57,23 @@ La page est rendue en bitmap, puis les pixels de la couleur du contour de coupe 
 2. **Rendre une fenêtre** : prendre un rectangle centré sur l'étiquette, de rayon `--window` (0,8 mm par défaut), et le rendre en bitmap à `--dpi` (900 par défaut).
 3. **Construire les barrières** : l'intérieur du noyau est blanc et la frontière est un trait plein ou pointillé. Les pixels non blancs servent de barrières. Les pointillés comportent des lacunes (1,44 pt pour cet atlas) que l'on ferme par dilatation morphologique. Le rayon de dilatation vaut `lacune / 2 + 4` pixels, ce qui garantit 2K supérieur à la largeur de la lacune.
 4. **Étiquetage des composantes connexes** : l'espace blanc restant est analysé par `connectedComponentsWithStats`, avec un filtrage par aire (`--min-area` à `--max-area`) pour obtenir les candidats.
-5. **Sélection de la cible** : on retient le candidat présent au voisinage de l'étiquette (rayon 0,2 mm) dont le barycentre est le plus proche de celle-ci. Cette étape exploite la convention selon laquelle les étiquettes de l'atlas sont imprimées à l'intérieur du noyau ou juste à côté. Si aucune région de taille adaptée n'apparaît près de l'étiquette, le programme se rabat sur le barycentre le plus proche et émet un avertissement.
+5. **Sélection de la cible** : l'étiquette texte et les traits de l'atlas peuvent découper un même noyau en plusieurs fragments blancs, et la boîte englobante d'un noyau voisin peut aussi contenir le point de l'étiquette. L'appartenance des candidats est donc jugée à partir des spans texte de la page :
+   - Un candidat appartient à l'étiquette si la distance de son masque à l'étiquette courante est ≤ 0,10 mm (environ une hauteur de caractère) et s'il n'est pas nettement plus proche d'une autre étiquette : s'il est plus proche d'une autre étiquette de 0,015 mm tout en restant à ≤ 0,10 mm de celle-ci, il est considéré comme un fragment du noyau voisin.
+   - Le plus grand candidat appartenant à l'étiquette et situé à ≤ 0,10 mm de celle-ci sert de bloc principal. Les autres fragments appartenant à l'étiquette, dont le rapport d'aire au bloc principal est compris entre 0,2 et 2,5 et dont la distance de masque à l'union courante est ≤ `2k+4` pixels (`k` étant le rayon de dilatation de la barrière), ou qui sont également à ≤ 0,10 mm de l'étiquette, sont fusionnés itérativement ; l'aire, la plage et le barycentre sont calculés sur l'union. La fusion de fragments émet un avertissement du type « 标签附近有 N 块被线条切开的区域，已合并计算 » (N zones coupées par les traits près de l'étiquette ont été fusionnées pour le calcul).
+   - Si l'aire de l'union dépasse `--max-area`, le calcul revient au seul bloc principal avec un avertissement ; s'il n'existe aucun bloc appartenant à l'étiquette et proche de celle-ci, le programme revient au candidat dont le barycentre est le plus proche, avec un avertissement.
+   - `_segment` / `measure` / `measure_merged` disposent d'un paramètre optionnel `gap_pt` (par défaut `None`, qui reprend les paramètres de barrière déduits des pointillés de la page), non exposé en CLI ni dans l'interface graphique ; la barrière ne peut pas être désactivée, car la désactiver laisse fuiter les lacunes des pointillés et fait exploser les aires.
 6. **Conversion et sortie** : le rectangle englobant et le barycentre sont convertis des pixels en millimètres, ce qui donne `plage ML / plage DV / aire / barycentre`, puis combinés en coordonnées d'origine bregma `x(ML), y(AP), z(DV)`. La hauteur de la surface cérébrale à cette ML est également fournie, d'où la profondeur depuis la surface du cerveau.
 
 ### Fusion de régions (atlas_nucleus.measure_merged)
 
 Lorsque la fusion de régions est activée (`--merge` en ligne de commande) et que plusieurs abréviations sont fournies, chaque membre est d'abord segmenté, puis, de chaque côté, les masques des membres sont placés sur une même grille de pixels et réunis par union. L'union fournit la plage, l'aire de l'union et le barycentre commun ; l'aire propre de chaque membre ainsi que la somme des aires des membres sont également indiquées. Les chevauchements entre membres ne sont pas comptés deux fois dans l'aire de l'union. `--merge` exige au moins deux abréviations ; plusieurs abréviations sans `--merge` déclenchent une erreur.
+
+**Enveloppe** : la plage fusionnée est une **enveloppe** — la boîte englobante de l'union des membres, qui inclut l'espace vide entre noyaux non adjacents ; la plage réelle de chaque membre se trouve dans la liste `members`. Chaque côté reçoit `envelope: true` et `failed_members` ; les éléments de `failed` au niveau supérieur reçoivent `side` (`left` / `right`) ; `missing` signifie toujours « pas d'étiquette pour cette abréviation sur la page ». Les clés JSON existantes ne changent pas, il n'y a que des ajouts.
+
+- **Visibilité des échecs** : on distingue « pas d'étiquette sur cette page pour ces abréviations » et « étiquette présente mais région non segmentée » (avec le côté et la raison). Même si tous les membres d'un côté échouent, une entrée de côté est tout de même émise, avec `abbreviations` / `members` vides, des champs numériques `null` et un avertissement explicatif ; l'interface affiche `-` au lieu de sauter l'entrée silencieusement. La CLI imprime les deux causes séparément (avec gauche / droite).
+- **Avertissement de côté** : il inclut le fait que la plage est l'enveloppe de l'union et contient l'espace vide entre noyaux, et renvoie à la liste des membres pour leur plage réelle.
+- **Frontière adjacente** : si les masques ou les boîtes englobantes de deux membres du même côté sont trop proches, l'avertissement ajoute « 与 X 交界处约 … mm 未计入（屏障内缩） » (environ … mm non comptés à la frontière avec X, retrait de barrière) ; les valeurs ne changent pas. Du fait de la dilatation de la barrière par membre, des noyaux adjacents perdent environ 0,03–0,04 mm à leur frontière commune (aire légèrement plus petite).
+- **Image fusionnée `merge_*`** : chaque membre garde sa couleur avec sa propre boîte **pleine** dans la couleur du membre ; la boîte de l'union devient **pointillée** et porte la mention « 包络 » (enveloppe) pour ne pas être confondue avec l'étendue du noyau.
 
 ### Recherche de pages par abréviation (atlas_search.search_pdf)
 
@@ -101,10 +112,10 @@ Le répertoire de sortie contient :
 
 - `nucleus_<abréviation>_p<page>_<gauche/droite>.png` : région cible colorée, avec grille de 0,5 mm et rectangle englobant en surimpression
 - `measure_<abréviation>_p<page>.json` : paramètres de calibration, plages des deux côtés, barycentres, coordonnées d'injection, liste des candidats
-- `merge_<abréviation1>-<abréviation2>_p<page>_<gauche/droite>.png` : image coloriée de l'union lors de la fusion de régions
-- `measure_merge_<abréviation1>-<abréviation2>_p<page>.json` : résultat de la fusion (plage de l'union, aire de l'union, barycentre commun, aires des membres, liste des candidats)
+- `merge_<abréviation1>-<abréviation2>_p<page>_<gauche/droite>.png` : image coloriée de l'union lors de la fusion de régions, avec les boîtes pleines des membres dans leur couleur et la boîte d'enveloppe de l'union en pointillé (mention « 包络 »)
+- `measure_merge_<abréviation1>-<abréviation2>_p<page>.json` : résultat de la fusion (plage de l'union, aire de l'union, barycentre commun, aires des membres, liste des candidats ; champs ajoutés `envelope`, `failed_members`, `failed[].side`)
 
-En fusion de régions (`--merge`), les membres sont mesurés comme une seule région : la plage de l'union (ML / DV), l'aire de l'union et le barycentre commun sont fournis, ainsi que l'aire de chaque membre et la somme des aires des membres. Les chevauchements entre membres ne sont pas comptés deux fois dans l'aire de l'union.
+En fusion de régions (`--merge`), les membres sont mesurés comme une seule région : la plage de l'enveloppe de l'union (ML / DV), l'aire de l'union et le barycentre commun sont fournis, ainsi que l'aire de chaque membre et la somme des aires des membres. Les chevauchements entre membres ne sont pas comptés deux fois dans l'aire de l'union.
 
 La sous-commande `find` ne prend pas `--page` ; elle recherche l'abréviation dans toutes les pages du PDF et affiche une ligne par page trouvée :
 
@@ -123,6 +134,9 @@ Sous Windows, double-cliquer sur `run_gui.bat` (il privilégie `build_env\Script
 
 - Trois cartes en haut : **paramètres de mesure** (PDF de l'atlas, répertoire de sortie, page du PDF, abréviation du noyau, fusion de régions, mode d'exécution), une carte **paramètres avancés** repliable (dpi de rendu, rayon de fenêtre, aire min / max, lister les candidats, ne pas enregistrer) et une **barre d'actions** (`查找核团` / `开始测量` / `显示详细日志` / `打开输出目录` / `打开临时目录`, avec l'état à droite).
 - En dessous, partagé gauche / droite : la carte **résultat de mesure** affiche en deux colonnes gauche / droite la plage ML, la plage DV et `x (ML) / y (AP) / z (DV)`, avec « copier les coordonnées » et des détails dépliables (aire, barycentre, hauteur de la surface cérébrale, profondeur) ; à droite, deux onglets, **résultats de recherche** et **image annotée**, partagent la même visionneuse (pagination, zoom Ctrl+molette 25 %–800 %, glisser pour déplacer, focus sur les étiquettes, étiquette suivante). « Rechercher le noyau » affiche les pages trouvées dans l'onglet des résultats et remplit le numéro de page ; après une mesure, l'onglet image annotée montre les fichiers `nucleus_*` / `merge_*` générés.
+- En mode fusion, les libellés de la carte résultat deviennent « ML enveloppe / DV enveloppe » (interface chinoise : 「ML 包络 / DV 包络」) avec une info-bulle expliquant que l'enveloppe inclut le vide entre noyaux et que la plage réelle des membres figure dans les détails dépliables ; les détails dépliés listent la plage ML/DV et l'aire réelles de chaque membre. En mode noyau unique, les libellés restent « ML plage / DV plage ».
+- Le haut de la carte résultat résume les étiquettes introuvables et les échecs de segmentation ; un côté dont tous les membres sont en échec affiche proprement `-` avec un message. La couche d'affichage remplace les noms techniques d'options (`--window`, `--min-area`, etc.) par des mots chinois et déduplique par abréviation ; les journaux, le JSON et la CLI conservent le texte technique d'origine.
+- Avec plusieurs abréviations, « Rechercher le noyau » regroupe et liste toutes les pages trouvées par abréviation ; le positionnement initial part de la première page trouvée de la première abréviation.
 - Les paramètres invalides affichent un message rouge sous le champ ; les erreurs d'exécution ouvrent un panneau d'erreur non bloquant avec une explication en langage clair et des détails techniques dépliables ; les diagnostics sont écrits sous `%APPDATA%\PaxinosMeasure\logs\`.
 - Les paramètres principaux, l'état du panneau avancé et celui du panneau de journal sont enregistrés dans `%APPDATA%\PaxinosMeasure\config.json` (les anciens champs restent lisibles).
 
@@ -135,6 +149,7 @@ Sous Windows, double-cliquer sur `run_gui.bat` (il privilégie `build_env\Script
 - Le noyau doit former une région fermée sur la figure. Si une frontière n'est pas tracée ou si la lacune est trop grande, la région fusionne avec une voisine et son aire devient anormalement grande. Il faut alors examiner les candidats avec `--list` et ajuster `--min-area/--max-area`, ou mesurer la région voisine puis corriger manuellement.
 - Pour les noyaux dont l'étiquette est dessinée à l'extérieur avec une ligne de rappel, le centre de la fenêtre doit être déplacé à la main vers le noyau, ou la bonne région localisée avec `--list`.
 - L'aire et le barycentre décrivent la frontière dessinée, non la frontière histologique. Utiliser les plages et les barycentres pour les figures et les statistiques.
+- La plage fusionnée est une enveloppe d'union : elle peut inclure du vide et ne représente pas l'étendue d'un noyau unique ; du fait du retrait de barrière, des noyaux adjacents perdent environ 0,03–0,04 mm à leur frontière commune. Les fragments coupés par les étiquettes ou les traits sont fusionnés automatiquement et, si l'union dépasse l'aire maximale, le calcul revient au bloc principal avec un avertissement.
 
 ---
 
@@ -143,7 +158,7 @@ Sous Windows, double-cliquer sur `run_gui.bat` (il privilégie `build_env\Script
 | Fichier            | Rôle                                                                                 |
 | ------------------ | ------------------------------------------------------------------------------------ |
 | `atlas_core.py`    | Extraction texte/vecteurs, calibration de page, extrêmes du contour, rendu de région |
-| `atlas_nucleus.py` | Segmentation des composantes connexes du noyau, sélection de région, conversion des coordonnées, image annotée |
+| `atlas_nucleus.py` | Segmentation des composantes connexes du noyau, sélection de blocs par appartenance à l'étiquette et fusion de fragments, enveloppe de fusion et boîtes des membres, conversion des coordonnées, image annotée |
 | `atlas_search.py`  | Recherche de pages par abréviation dans tout le PDF, rendu de la page entière et marquage des étiquettes |
 | `paxinos_auto.py`  | Point d'entrée en ligne de commande (calibrate / outline / nucleus / all / find) |
 | `paxinos_viewer.py` | Composant visionneuse d'images partagé par les deux volets d'affichage (résultats de recherche et image annotée) |
