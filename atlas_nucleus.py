@@ -123,21 +123,49 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
     # 判为邻核碎片。
     R_LABEL_MM = 0.10
     OWNER_MARGIN_MM = 0.015
-    OWNER_MAX_MM = 0.10
+    OWNER_MAX_MM = 0.12
     RATIO_LO, RATIO_HI = 0.2, 2.5
     T_ADJ_PX = 2 * k + 4              # 隔一条边界线的两块，掩膜间距 ≈ 2k+线宽
+    LABEL_OWNER_MM = 0.10             # 标签文字孔洞半径（实测 0.03–0.05 mm）
+    MAX_MERGE = 4                     # 除主体外最多并入的块数
     hits = [c for c in candidates if c['id'] in near_ids]
     chosen_res, chosen_mask, warning = None, None, None
+    selected_ids = []
     if hits and abbr is not None and spans is not None:
+        # 标签文字自身是屏障，在其 bbox 中心附近取最近的空白连通域作为该标签
+        # 所属的块；一次 distanceTransformWithLabels 即可查全部标签，避免逐块计算。
+        free_u8 = (barrier == 0).astype(np.uint8)
+        _dist, _lbl = cv2.distanceTransformWithLabels(
+            (1 - free_u8).astype(np.uint8), cv2.DIST_L2, 5,
+            labelType=cv2.DIST_LABEL_PIXEL)
+        _owner_map = np.zeros(int(_lbl.max()) + 1, dtype=np.int32)
+        _owner_map[_lbl[free_u8 > 0]] = labmap[free_u8 > 0]
+
+        def _label_owner(ix, iy):
+            if not (0 <= ix < labmap.shape[1] and 0 <= iy < labmap.shape[0]):
+                return None
+            if float(_dist[iy, ix]) * mm_px > LABEL_OWNER_MM:
+                return None
+            cid = int(_owner_map[_lbl[iy, ix]])
+            return cid if cid > 0 else None
+
+        _tid = _label_owner(cx, cy)
         other_labels = []
+        foreign_ids = set()
         for t, rect, color, size in spans:
             if not t or t == abbr or size < 5.0 or rect[1] > 450.0:
+                continue
+            if re.fullmatch(r'[0-9.]+', t):       # 跳过页边标尺数字
                 continue
             xc, yc = (rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0
             ix = int(round((xc - clip.x0) / px))
             iy = int(round((yc - clip.y0) / px))
             if 0 <= ix < labmap.shape[1] and 0 <= iy < labmap.shape[0]:
                 other_labels.append((t, ix, iy))
+            oid = _label_owner(ix, iy)
+            if oid is not None:
+                foreign_ids.add(oid)
+
         near_info = {}
         for c in hits:
             i = c['id']
@@ -147,19 +175,62 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
                           default=float('inf'))
             owned_other = (d_other < d_target - OWNER_MARGIN_MM) and (d_other <= OWNER_MAX_MM)
             near_info[i] = (d_target, not owned_other)
-        anchor_pool = [c for c in hits
-                       if near_info[c['id']][1] and near_info[c['id']][0] <= R_LABEL_MM]
-        if anchor_pool:
-            # 主体块：标签近旁、归属本标签的候选中面积最大者（避免选中碎片）
-            main = max(anchor_pool, key=lambda c: c['area_mm2'])
+        # 目标标签本身（含其 R_LABEL 范围内被标签文字切开的碎片）不算 foreign；
+        # 其余块若含其它核团标签，或贴窗口边界且紧邻其它标签块，则硬排除。
+        target_ids = {c['id'] for c in hits if near_info[c['id']][0] <= R_LABEL_MM}
+        if _tid is not None:
+            target_ids.add(_tid)
+
+        # 硬排除（fail-closed）：含其它核团标签文字的块，不作为主体也不并入；
+        # 贴窗口边界且紧邻其它标签块的块，多为窗口裁出的背景/邻核区域
+        # （p46 CeM 的 id=12），同样排除，避免面积外溢。
+        foreign_cand = set()
+        Hwin, Wwin = labmap.shape
+        for c in hits:
+            cid = c['id']
+            if cid in target_ids:
+                continue
+            if cid in foreign_ids:
+                foreign_cand.add(cid)
+                continue
+            x, y, w, h, _area = stats[cid]
+            touches = (x <= 1 or y <= 1 or x + w >= Wwin - 1 or y + h >= Hwin - 1)
+            if not touches or not foreign_ids:
+                continue
+            dt_c = cv2.distanceTransform((labmap != cid).astype(np.uint8), cv2.DIST_L2, 5)
+            if any(float(dt_c[labmap == fid].min()) <= T_ADJ_PX for fid in foreign_ids):
+                foreign_cand.add(cid)
+
+        hits_ok = [c for c in hits if c['id'] not in foreign_cand]
+        if not hits_ok:
+            # 一个可并入的块都没有：安全回退到不含其它标签、距目标标签最近的候选
+            pool = [c for c in candidates if c['id'] not in foreign_cand] or candidates
+            if pool:
+                chosen_res = min(pool, key=lambda c: (c['ml_c'] - lab['ml']) ** 2
+                                 + (c['dv_c'] - lab['dvb']) ** 2)
+                chosen_mask = (labmap == chosen_res['id'])
+                selected_ids = [int(chosen_res['id'])]
+                warning = '标签附近没有可用主体块，已回退为距目标标签最近的候选块'
+        else:
+            anchor_pool = [c for c in hits_ok
+                           if near_info[c['id']][1] and near_info[c['id']][0] <= R_LABEL_MM]
+            if anchor_pool:
+                # 主体块：标签近旁、归属本标签的候选中面积最大者（避免选中碎片）
+                main = max(anchor_pool, key=lambda c: c['area_mm2'])
+            else:
+                main = min(hits_ok, key=lambda c: near_info[c['id']][0])
+                warning = '目标标签附近没有归属本标签的主体块，已回退为距目标标签最近的候选块'
             selected = [main]
             sel_ids = {main['id']}
+            selected_ids = [int(main['id'])]
             mask = (labmap == main['id'])
+            merged_extra = 0
+            cap_hit = False
             grown = True
             while grown:
                 grown = False
                 dt_union = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 5)
-                for c in hits:
+                for c in hits_ok:
                     cid = c['id']
                     if cid in sel_ids or not near_info[cid][1]:
                         continue
@@ -169,8 +240,13 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
                     d_label = near_info[cid][0]
                     d_union = float(dt_union[labmap == cid].min())
                     if d_label <= R_LABEL_MM or d_union <= T_ADJ_PX:
+                        if merged_extra >= MAX_MERGE:
+                            cap_hit = True
+                            continue
                         selected.append(c)
                         sel_ids.add(cid)
+                        selected_ids.append(int(cid))
+                        merged_extra += 1
                         mask = mask | (labmap == cid)
                         grown = True
             if len(selected) == 1:
@@ -179,6 +255,7 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
                 union_area = float(mask.sum() * mm_px ** 2)
                 if union_area > max_area:
                     chosen_res, chosen_mask = main, (labmap == main['id'])
+                    selected_ids = [int(main['id'])]
                     warning = '合并后面积 %.3f mm2 超过 max_area，已回退为只计算主体块' % union_area
                 else:
                     ys_u, xs_u = np.nonzero(mask)
@@ -193,11 +270,15 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
                     }
                     chosen_mask = mask
                     warning = '标签附近有 %d 块被线条切开的区域，已合并计算' % len(selected)
+            if cap_hit:
+                extra = '已并入 %d 块，其余相邻块未并入' % MAX_MERGE
+                warning = (warning + '；' + extra) if warning else extra
     if chosen_res is None:
         pool = hits or candidates
         if pool:
             chosen_res = min(pool, key=lambda c: (c['ml_c'] - lab['ml']) ** 2 + (c['dv_c'] - lab['dvb']) ** 2)
             chosen_mask = (labmap == chosen_res['id'])
+            selected_ids = [int(chosen_res['id'])]
             if not hits:
                 warning = '标签附近没有合适大小的连通域，改用质心最近的候选区域'
     if chosen_res is None:
@@ -212,8 +293,9 @@ def _segment(page, cal, lab, dpi, window, min_area, max_area, gap_pt=None,
         'ml_c': chosen_res['ml_c'], 'dv_c': chosen_res['dv_c'],
         'warning': warning,
         'candidates': candidates,
+        'selected_ids': selected_ids,
     }
-    return res, mask, img, clip
+    return res, mask, img, clip, labmap
 
 
 def _add_coordinate(page, cal, res):
@@ -240,8 +322,8 @@ def measure(pdf_path=None, page_no=43, abbr='AD', cal=None, dpi=900, window=0.8,
 
     results = []
     for lab in labels:
-        res, mask, img, clip = _segment(page, cal, lab, dpi, window, min_area, max_area,
-                                        gap, spans=spans, abbr=abbr)
+        res, mask, img, clip, labmap = _segment(page, cal, lab, dpi, window, min_area, max_area,
+                                                gap, spans=spans, abbr=abbr)
         res['side'] = 'left' if lab['ml'] < 0 else 'right'
         _add_coordinate(page, cal, res)
 
@@ -249,7 +331,7 @@ def measure(pdf_path=None, page_no=43, abbr='AD', cal=None, dpi=900, window=0.8,
             out_dir = Path(out_dir)
             out_dir.mkdir(parents=True, exist_ok=True)
             png = out_dir / ('nucleus_%s_p%d_%s.png' % (abbr, page_no, res['side']))
-            _save_overlay(img, mask, cal, clip, dpi, png, abbr, res)
+            _save_overlay(img, mask, cal, clip, dpi, png, abbr, res, labmap=labmap)
             res['overlay'] = str(png)
 
         results.append(res)
@@ -288,13 +370,14 @@ def measure_merged(pdf_path=None, page_no=43, abbrs=('AD',), cal=None, dpi=900, 
         for lab in labels:
             side = 'left' if lab['ml'] < 0 else 'right'
             try:
-                res, mask, img, clip = _segment(page, cal, lab, dpi, window, min_area, max_area,
-                                                gap, spans=spans, abbr=abbr)
+                res, mask, img, clip, labmap = _segment(page, cal, lab, dpi, window, min_area,
+                                                        max_area, gap, spans=spans, abbr=abbr)
             except RuntimeError as e:
                 failed.append({'abbreviation': abbr, 'side': side, 'reason': str(e)})
                 failed_by_side[side].append({'abbreviation': abbr, 'reason': str(e)})
                 continue
-            groups[side].append({'abbreviation': abbr, 'res': res, 'mask': mask, 'clip': clip})
+            groups[side].append({'abbreviation': abbr, 'res': res, 'mask': mask, 'clip': clip,
+                                 'labmap': labmap})
 
     if not groups['left'] and not groups['right'] and not failed:
         raise RuntimeError('这些缩写在本页都没有可测量的区域：%s' % '、'.join(abbrs))
@@ -455,17 +538,68 @@ def _draw_grid(dr, im, cal, clip, px):
         v += 0.5
 
 
-def _save_overlay(img, mask, cal, clip, dpi, path, abbr, res):
-    """保存标注图：目标区域着色 + 0.5 mm 网格 + 范围标注。"""
+def _candidate_marks(out, labmap, candidates, selected_ids, cal, clip, px, ox=0, oy=0,
+                     avoid=None):
+    """在标注图上画出全部候选块：未选中的画 1 px 细轮廓线，选中的保持涂色。
+
+    avoid 为已选中的并集掩膜（合并标注图用）：与它大部分重叠的未选中候选块
+    属于其它成员的已涂色区域，跳过以免重复轮廓与编号。
+    返回 [(id, x, y, is_selected)]，供 Pillow 在图上标注块编号。
+    """
+    X0, YR0, MM = cal['X0'], cal['YR0'], cal['MM']
+    sel = set(int(v) for v in (selected_ids or []))
+    H, W = out.shape[:2]
+    marks = []
+    for c in candidates or []:
+        cid = int(c['id'])
+        sub = (labmap == cid)
+        sh, sw = sub.shape
+        h2, w2 = min(sh, H - oy), min(sw, W - ox)
+        if h2 <= 0 or w2 <= 0:
+            continue
+        if cid not in sel:
+            gm = np.zeros((H, W), np.uint8)
+            gm[oy:oy + h2, ox:ox + w2] = sub[:h2, :w2]
+            if avoid is not None:
+                av = avoid[:H, :W]
+                gm_c = gm[:av.shape[0], :av.shape[1]] > 0
+                tot = int(sub[:h2, :w2].sum())
+                if tot > 0 and np.count_nonzero(gm_c & (av > 0)) > 0.5 * tot:
+                    continue
+            cnts, _ = cv2.findContours(gm, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            if cnts:
+                cv2.drawContours(out, cnts, -1, (120, 120, 120), 1)
+            else:
+                bx0 = int(round((X0 + c['ml_lo'] * MM - clip.x0) / px))
+                bx1 = int(round((X0 + c['ml_hi'] * MM - clip.x0) / px))
+                by0 = int(round((YR0 + c['dv_lo'] * MM - clip.y0) / px))
+                by1 = int(round((YR0 + c['dv_hi'] * MM - clip.y0) / px))
+                cv2.rectangle(out, (bx0, by0), (bx1, by1), (120, 120, 120), 1)
+        tx = int(round((X0 + c['ml_lo'] * MM - clip.x0) / px)) + 3
+        ty = int(round((YR0 + c['dv_lo'] * MM - clip.y0) / px)) + 2
+        marks.append((cid, tx, ty, cid in sel))
+    return marks
+
+
+def _save_overlay(img, mask, cal, clip, dpi, path, abbr, res, labmap=None):
+    """保存标注图：目标区域着色 + 候选块细轮廓与编号 + 0.5 mm 网格 + 范围标注。"""
     X0, YR0, MM = cal['X0'], cal['YR0'], cal['MM']
     px = 72.0 / dpi
     base = img.copy()
     base[mask] = (255, 90, 90)
     out = (0.45 * img + 0.55 * base).astype(np.uint8)
+    marks = (_candidate_marks(out, labmap, res.get('candidates'), res.get('selected_ids'),
+                              cal, clip, px) if labmap is not None else [])
     im = Image.fromarray(out)
     dr = ImageDraw.Draw(im)
 
     _draw_grid(dr, im, cal, clip, px)
+    id_font = _cjk_font(22)
+    for cid, tx, ty, is_sel in marks:
+        if id_font:
+            dr.text((tx, ty), str(cid), fill=(0, 0, 0) if is_sel else (80, 80, 80), font=id_font)
+        else:
+            dr.text((tx, ty), str(cid), fill=(0, 0, 0) if is_sel else (80, 80, 80))
     dr.rectangle([(X0 + res['ml_lo'] * MM - clip.x0) / px, (YR0 + res['dv_lo'] * MM - clip.y0) / px,
                   (X0 + res['ml_hi'] * MM - clip.x0) / px, (YR0 + res['dv_hi'] * MM - clip.y0) / px],
                  outline=(0, 120, 255), width=2)
@@ -522,10 +656,25 @@ def _save_merged_overlay(page, cal, members, canvas, x0, y0, W, H, dpi, path, re
         sub = base[oy:oy + h2, ox:ox + w2]
         sub[m['mask'][:h2, :w2]] = MEMBER_COLORS[i % len(MEMBER_COLORS)]
     out = (0.45 * img + 0.55 * base).astype(np.uint8)
+    marks = []
+    for m in members:
+        ox_m = int(round((m['clip'].x0 - x0) / px))
+        oy_m = int(round((m['clip'].y0 - y0) / px))
+        mres = m.get('res') or {}
+        if m.get('labmap') is not None:
+            marks.extend(_candidate_marks(out, m['labmap'], mres.get('candidates'),
+                                          mres.get('selected_ids'), cal, clip, px,
+                                          ox=ox_m, oy=oy_m, avoid=canvas))
     im = Image.fromarray(out)
     dr = ImageDraw.Draw(im)
 
     _draw_grid(dr, im, cal, clip, px)
+    id_font = _cjk_font(22)
+    for cid, tx, ty, is_sel in marks:
+        if id_font:
+            dr.text((tx, ty), str(cid), fill=(0, 0, 0) if is_sel else (80, 80, 80), font=id_font)
+        else:
+            dr.text((tx, ty), str(cid), fill=(0, 0, 0) if is_sel else (80, 80, 80))
     # 各成员自身的范围：实线框，颜色与该成员的着色一致
     for i, m in enumerate(members):
         mres = m.get('res') or {}

@@ -36,7 +36,7 @@ import atlas_search as search
 HERE = (Path(sys.executable).resolve().parent
         if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent)
 DEFAULT_OUT = HERE / 'output'
-__version__ = '1.0.0'
+__version__ = '0.9.0'
 
 
 def parse_abbrs(value):

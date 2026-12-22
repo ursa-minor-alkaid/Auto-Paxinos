@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PaxinosMeasure 1.0.0
+# PaxinosMeasure 0.9.0
 
 
 a = Analysis(
