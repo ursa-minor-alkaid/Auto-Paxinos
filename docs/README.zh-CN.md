@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/version-0.9.0-blue" alt="version">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
@@ -64,9 +64,9 @@ python paxinos_auto.py find      --abbr AD AVDM --json out/found.json   # 多个
 
 | 文件                                              | 内容                                                     |
 | ------------------------------------------------- | -------------------------------------------------------- |
-| `nucleus_<缩写>_p<页码>_<左/右>.png`               | 目标区域着色图，叠加 0.5 mm 网格与外接框                 |
+| `nucleus_<缩写>_p<页码>_<left/right>.png`         | 目标区域着色图，叠加 0.5 mm 网格与外接框                 |
 | `measure_<缩写>_p<页码>.json`                      | 标定参数、两侧范围、质心、注射坐标、候选列表             |
-| `merge_<缩写1>-<缩写2>_p<页码>_<左/右>.png`        | 合并着色图：实线框为各成员范围，虚线框为并集包络         |
+| `merge_<缩写1>-<缩写2>_p<页码>_<left/right>.png`  | 合并着色图：实线框为各成员范围，虚线框为并集包络         |
 | `measure_merge_<缩写1>-<缩写2>_p<页码>.json`       | 并集包络范围、并集面积、共同质心、各成员面积、候选列表   |
 
 `--merge` 把多个脑区当作一个整体测量：输出并集范围（ML / DV）、并集面积与共同质心，并给出各成员面积及面积之和，重叠处不重复计入。
@@ -93,9 +93,9 @@ AD  第 43 页  Figure 37  Bregma -0.71 mm  标签 2 处
 
 ## 图形界面（GUI）
 
-更多内容参见[使用说明.md](/3-数据处理/0-脑图谱测量/使用说明.md)
+更多内容参见[使用说明.md](../../使用说明.md)
 
-Windows 下双击 `run_gui.bat` 启动（优先 `build_env\Scripts\python.exe`，不存在时回退系统 `python`），或执行 `python paxinos_gui.py`。完整操作见上一级目录的 `使用说明.md` / `使用说明.pdf`。
+界面使用 **PySide6（Qt）** 实现。Windows 下双击 `run_gui_qt.bat` 启动（优先 `build_env\Scripts\python.exe`，不存在时回退系统 `python`），或执行 `python paxinos_gui_qt.py`。完整操作见上一级目录的 `使用说明.md` / `使用说明.pdf`。旧版 tkinter 界面已归档到 `legacy_tkinter/`，不再运行、不再打包。
 
 **界面布局**
 
@@ -142,12 +142,19 @@ Windows 下双击 `run_gui.bat` 启动（优先 `build_env\Scripts\python.exe`�
 | `atlas_nucleus.py` | 核团连通域分割、标签归属选块与碎块合并、合并包络与成员框、坐标换算、标注图输出 |
 | `atlas_search.py`  | 按缩写在整个 PDF 中查找页面（整页渲染与标签标记） |
 | `paxinos_auto.py`  | 命令行入口（calibrate / outline / nucleus / all / find） |
-| `paxinos_viewer.py` | 「查找结果」与「标注图」两个显示框共用的图片查看器组件 |
-| `paxinos_gui.py`   | tkinter 图形界面（测量结果卡片、双页签查看器、内联校验与人话报错），与命令行共用测量逻辑，也是 PyInstaller 打包入口 |
-| `gui_theme.py`     | 界面主题与控件工厂（配色、字体、卡片、字段行、提示与图标） |
-| `gui_errors.py`    | 把异常翻译成人话的报错面板与诊断日志 |
-| `run_gui.bat`      | Windows 启动脚本（优先 `build_env` 的 Python，回退系统 `python`） |
-| `requirements.txt` | 依赖清单：pymupdf、numpy、opencv-python、pillow   |
+| `paxinos_gui_qt.py` | PySide6/Qt 图形界面（主界面：参数区、操作栏、结果卡与双查看器、内联校验与错误面板），与命令行共用测量逻辑 |
+| `qt_theme.py`      | Qt 主题 / QSS 与控件工厂 |
+| `qt_errors.py`     | 错误分类、非阻塞错误面板与诊断日志 |
+| `qt_result_card.py` | Qt 测量结果卡片（坐标、范围、详细指标与复制坐标） |
+| `paxinos_viewer_qt.py` | Qt 图片查看器（翻页、缩放平移、标签聚焦） |
+| `run_gui_qt.bat`   | Windows 启动脚本（优先 `build_env` 的 Python，回退系统 `python`，失败暂停） |
+| `build_qt.bat`     | Windows 打包脚本（调用 `build_env\Scripts\python.exe -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`） |
+| `PaxinosMeasure_qt.spec` | PySide6 版 onedir 打包配置（入口 `paxinos_gui_qt.py`），构建后会把图谱 PDF 拷到 exe 同级 `resources\` |
+| `PaxinosMeasure_qt_onefile.spec` | PySide6 版 onefile 单文件打包配置（入口同上），图谱 PDF 用 `datas` 打进 exe，运行命令 `python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec` |
+| `paxinos_gui.py`、`paxinos_viewer.py`、`gui_theme.py`、`gui_errors.py` | 已归档的 tkinter 界面实现，位于 `legacy_tkinter/`，不再运行、不再打包 |
+| `run_gui.bat`      | 已归档的 tkinter 版启动脚本，位于 `legacy_tkinter/` |
+| `PaxinosMeasure.spec` | 已归档的 tkinter 版 PyInstaller 打包配置，位于 `legacy_tkinter/`（仅作历史留档） |
+| `requirements.txt` | 依赖清单：pymupdf、numpy、opencv-python-headless、pillow、PySide6-Essentials（>=6.8） |
 
 ---
 
@@ -171,16 +178,27 @@ AD   右: ML +0.52 .. +0.94  DV 2.64 .. 3.16  area 0.078 mm²  质心 (+0.70, 2.
 ```text
 Paxinos_auto/
 ├── paxinos_auto.py
-├── paxinos_gui.py
-├── paxinos_viewer.py
-├── gui_theme.py
-├── gui_errors.py
+├── paxinos_gui_qt.py
+├── paxinos_viewer_qt.py
+├── qt_theme.py
+├── qt_errors.py
+├── qt_result_card.py
 ├── atlas_core.py
 ├── atlas_nucleus.py
 ├── atlas_search.py
-├── run_gui.bat
+├── run_gui_qt.bat
+├── build_qt.bat
+├── PaxinosMeasure_qt.spec
+├── PaxinosMeasure_qt_onefile.spec
 ├── requirements.txt
-├── PaxinosMeasure.spec
+├── legacy_tkinter/                         # 已归档的 tkinter 界面层
+│   ├── README.md
+│   ├── paxinos_gui.py
+│   ├── paxinos_viewer.py
+│   ├── gui_theme.py
+│   ├── gui_errors.py
+│   ├── run_gui.bat
+│   └── PaxinosMeasure.spec
 ├── .gitignore
 ├── docs/
 │   ├── README.md
@@ -192,6 +210,6 @@ Paxinos_auto/
 └── output/                                 # 运行时生成
 ```
 
-`使用说明.md`、`使用说明.pdf` 位于上一级目录（对外分发文件），不纳入本仓库。仓库不附带 `PaxinosMeasure.exe`；如需单文件分发，可用 `PaxinosMeasure.spec` 以 PyInstaller 自行打包。
+`使用说明.md`、`使用说明.pdf` 位于上一级目录（对外分发文件），不纳入本仓库。仓库内不附带 `PaxinosMeasure.exe`（产物在父目录），现有两种打包形态：onedir 用 `PaxinosMeasure_qt.spec`（可直接用 `build_qt.bat`，即 `python -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`），产物为父目录 `PaxinosMeasure\` 目录（`PaxinosMeasure.exe` + `_internal\` + `resources\`，其中 `resources\` 内含图谱 PDF），启动最快；单文件用 `PaxinosMeasure_qt_onefile.spec`（`python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec`），图谱 PDF 通过 `datas` 内置进 exe，产物为父目录 `PaxinosMeasure.exe`（单文件约 140 MB，与 `PaxinosMeasure\` 目录并存），每次启动会解压到临时目录、启动较慢。已归档的 `legacy_tkinter/PaxinosMeasure.spec` 是旧 tkinter 版配置，仅作历史留档，不再用于打包。
 
 `build_env/`、`dist/` 为本地运行 / 打包环境与产物，按 `.gitignore` 排除。

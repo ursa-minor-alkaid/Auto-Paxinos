@@ -13,10 +13,13 @@ build_env/
 venv/
 env/
 
-# PyInstaller 打包产物（PaxinosMeasure.spec 作为构建配置保留在仓库中）
+# PyInstaller 打包产物（当前构建配置为 PaxinosMeasure_qt.spec；旧 PaxinosMeasure.spec 已归档到 legacy_tkinter/）
 build/
 dist/
 *.manifest
+
+# 归档目录里的历史 exe 产物（体积大，不入库）
+legacy_tkinter/*.exe
 
 # 程序运行输出（标注图与结果 json）
 output/

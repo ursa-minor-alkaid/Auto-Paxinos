@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/version-0.9.0-blue" alt="version">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
@@ -70,9 +70,9 @@ Paramètres optionnels :
 
 | Fichier                                                     | Contenu                                                                                 |
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `nucleus_<abréviation>_p<page>_<gauche/droite>.png`         | Région cible colorée, avec grille de 0,5 mm et rectangle englobant en surimpression     |
+| `nucleus_<abréviation>_p<page>_<left/right>.png`   | Région cible colorée, avec grille de 0,5 mm et rectangle englobant en surimpression     |
 | `measure_<abréviation>_p<page>.json`                        | Paramètres de calibration, plages des deux côtés, barycentres, coordonnées d'injection, liste des candidats |
-| `merge_<abréviation1>-<abréviation2>_p<page>_<gauche/droite>.png` | Image fusionnée : boîtes pleines pour la plage de chaque membre, boîte pointillée pour l'enveloppe de l'union |
+| `merge_<abréviation1>-<abréviation2>_p<page>_<left/right>.png` | Image fusionnée : boîtes pleines pour la plage de chaque membre, boîte pointillée pour l'enveloppe de l'union |
 | `measure_merge_<abréviation1>-<abréviation2>_p<page>.json`  | Plage de l'enveloppe de l'union, aire de l'union, barycentre commun, aires des membres, liste des candidats |
 
 `--merge` mesure plusieurs régions comme une seule : la plage de l'union (ML / DV), l'aire de l'union et le barycentre commun sont fournis, ainsi que l'aire de chaque membre et la somme des aires ; les chevauchements ne sont pas comptés deux fois.
@@ -99,9 +99,9 @@ En cas d'échec, la commande s'arrête sur une erreur dont le message reprend le
 
 ## Interface graphique (GUI)
 
-Pour plus de détails, voir [使用说明.md](/3-数据处理/0-脑图谱测量/使用说明.md)
+Pour plus de détails, voir [使用说明.md](../../使用说明.md)
 
-Sous Windows, double-cliquer sur `run_gui.bat` (il privilégie `build_env\Scripts\python.exe` et revient au `python` du système), ou exécuter `python paxinos_gui.py`. Le manuel complet se trouve un niveau au-dessus : `使用说明.md` / `使用说明.pdf`.
+L'interface est réalisée avec **PySide6 (Qt)**. Sous Windows, double-cliquer sur `run_gui_qt.bat` (il privilégie `build_env\Scripts\python.exe` et revient au `python` du système), ou exécuter `python paxinos_gui_qt.py`. Le manuel complet se trouve un niveau au-dessus : `使用说明.md` / `使用说明.pdf`. L'ancienne interface tkinter est archivée dans `legacy_tkinter/` ; elle n'est plus exécutée ni empaquetée.
 
 **Disposition**
 
@@ -148,12 +148,19 @@ Sous Windows, double-cliquer sur `run_gui.bat` (il privilégie `build_env\Script
 | `atlas_nucleus.py` | Segmentation des composantes connexes du noyau, sélection de blocs par appartenance à l'étiquette et fusion de fragments, enveloppe de fusion et boîtes des membres, conversion des coordonnées, image annotée |
 | `atlas_search.py`  | Recherche de pages par abréviation dans tout le PDF, rendu de la page entière et marquage des étiquettes |
 | `paxinos_auto.py`  | Point d'entrée en ligne de commande (calibrate / outline / nucleus / all / find) |
-| `paxinos_viewer.py` | Composant visionneuse d'images partagé par les deux volets d'affichage (résultats de recherche et image annotée) |
-| `paxinos_gui.py`   | Interface graphique tkinter (carte de résultat, visionneuse à deux onglets, validation en ligne, panneau d'erreur en langage clair) ; partage la logique de mesure avec la CLI et sert de point d'entrée PyInstaller |
-| `gui_theme.py`     | Thème de l'interface et fabriques de widgets (couleurs, polices, cartes, lignes de champ, info-bulles, icônes) |
-| `gui_errors.py`    | Traduit les exceptions en panneaux d'erreur en langage clair et écrit les journaux de diagnostic |
-| `run_gui.bat`      | Lanceur Windows (privilégie le Python de `build_env`, revient au `python` du système) |
-| `requirements.txt` | Dépendances : pymupdf, numpy, opencv-python, pillow                                  |
+| `paxinos_gui_qt.py` | Interface graphique PySide6/Qt (fenêtre principale : cartes de paramètres, barre d'actions, carte de résultat et visionneuses à deux onglets, validation en ligne, panneau d'erreur) ; partage la logique de mesure avec la CLI |
+| `qt_theme.py`      | Thème Qt / QSS et fabriques de widgets |
+| `qt_errors.py`     | Classification des erreurs, panneau d'erreur non bloquant et journaux de diagnostic |
+| `qt_result_card.py` | Carte de résultat de mesure Qt (coordonnées, plages, indicateurs détaillés, copie des coordonnées) |
+| `paxinos_viewer_qt.py` | Visionneuse d'images Qt (pagination, zoom et déplacement, focus sur les étiquettes) |
+| `run_gui_qt.bat`   | Lanceur Windows (privilégie le Python de `build_env`, revient au `python` du système, met en pause en cas d'échec) |
+| `build_qt.bat`     | Script d'empaquetage Windows (appelle `build_env\Scripts\python.exe -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`) |
+| `PaxinosMeasure_qt.spec` | Configuration PyInstaller de la version PySide6 en mode onedir (point d'entrée `paxinos_gui_qt.py`) ; copie le PDF de l'atlas dans `resources\` à côté de l'exe après la construction |
+| `PaxinosMeasure_qt_onefile.spec` | Configuration PyInstaller de la version PySide6 en mode fichier unique (même point d'entrée) ; intègre le PDF de l'atlas dans l'exe via `datas` ; commande : `python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec` |
+| `paxinos_gui.py`, `paxinos_viewer.py`, `gui_theme.py`, `gui_errors.py` | Implémentation archivée de l'interface tkinter, dans `legacy_tkinter/` ; plus exécutée ni empaquetée |
+| `run_gui.bat`      | Ancien lanceur tkinter archivé, dans `legacy_tkinter/` |
+| `PaxinosMeasure.spec` | Ancienne configuration PyInstaller de la version tkinter, archivée dans `legacy_tkinter/` (conservée uniquement comme archive historique) |
+| `requirements.txt` | Dépendances : pymupdf, numpy, opencv-python-headless, pillow, PySide6-Essentials (>=6.8) |
 
 ---
 
@@ -177,16 +184,27 @@ L'écart avec les valeurs obtenues par la procédure manuelle initiale ne dépas
 ```text
 Paxinos_auto/
 ├── paxinos_auto.py
-├── paxinos_gui.py
-├── paxinos_viewer.py
-├── gui_theme.py
-├── gui_errors.py
+├── paxinos_gui_qt.py
+├── paxinos_viewer_qt.py
+├── qt_theme.py
+├── qt_errors.py
+├── qt_result_card.py
 ├── atlas_core.py
 ├── atlas_nucleus.py
 ├── atlas_search.py
-├── run_gui.bat
+├── run_gui_qt.bat
+├── build_qt.bat
+├── PaxinosMeasure_qt.spec
+├── PaxinosMeasure_qt_onefile.spec
 ├── requirements.txt
-├── PaxinosMeasure.spec
+├── legacy_tkinter/                         # couche d'interface tkinter archivée
+│   ├── README.md
+│   ├── paxinos_gui.py
+│   ├── paxinos_viewer.py
+│   ├── gui_theme.py
+│   ├── gui_errors.py
+│   ├── run_gui.bat
+│   └── PaxinosMeasure.spec
 ├── .gitignore
 ├── docs/
 │   ├── README.md
@@ -198,6 +216,6 @@ Paxinos_auto/
 └── output/                                 # généré à l'exécution
 ```
 
-`使用说明.md` et `使用说明.pdf` se trouvent au niveau supérieur (fichiers de diffusion) et ne sont pas versionnés dans ce dépôt. Aucun `PaxinosMeasure.exe` n'est fourni ; construisez-le si besoin avec PyInstaller et `PaxinosMeasure.spec`.
+`使用说明.md` et `使用说明.pdf` se trouvent au niveau supérieur (fichiers de diffusion) et ne sont pas versionnés dans ce dépôt. Aucun `PaxinosMeasure.exe` n'est inclus dans le dépôt (les produits se trouvent dans le répertoire parent). Deux formes d'empaquetage coexistent désormais : onedir utilise `PaxinosMeasure_qt.spec` (via `build_qt.bat`, soit `python -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`) et produit le dossier parent `PaxinosMeasure\` (`PaxinosMeasure.exe` + `_internal\` + `resources\`, ce dernier contenant le PDF de l'atlas), avec le démarrage le plus rapide ; le mode fichier unique utilise `PaxinosMeasure_qt_onefile.spec` (`python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec`), intègre le PDF de l'atlas dans l'exe via `datas` et produit `PaxinosMeasure.exe` dans le répertoire parent (fichier unique d'environ 140 Mo, coexistant avec `PaxinosMeasure\`) ; il s'extrait dans un répertoire temporaire à chaque lancement et démarre donc plus lentement. L'ancienne configuration `legacy_tkinter/PaxinosMeasure.spec` (version tkinter) est conservée uniquement comme archive historique ; elle n'est plus utilisée pour l'empaquetage.
 
 `build_env/` et `dist/` sont l'environnement local d'exécution / packaging et sa sortie, exclus par `.gitignore`.

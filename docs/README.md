@@ -3,7 +3,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white" alt="python">
   <img src="https://img.shields.io/badge/segmentation-OpenCV-5C3EE8?logo=opencv&logoColor=white" alt="OpenCV">
-  <img src="https://img.shields.io/badge/version-0.9.0-blue" alt="version">
+  <img src="https://img.shields.io/badge/version-1.0.0-blue" alt="version">
   <a href="https://github.com/ursa-minor-alkaid/Auto-Paxinos/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red.svg" alt="License: MITNC-1.0"></a>
 </p>
 
@@ -99,9 +99,9 @@ When the search fails the command exits with an error; the message gives the sam
 
 ## Graphical interface (GUI)
 
-For more, see [使用说明.md](/3-数据处理/0-脑图谱测量/使用说明.md)
+For more, see [使用说明.md](../../使用说明.md)
 
-On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe` and falls back to the system `python`), or run `python paxinos_gui.py`. The full manual is `使用说明.md` / `使用说明.pdf` one level above.
+The interface is implemented with **PySide6 (Qt)**. On Windows, double-click `run_gui_qt.bat` (it prefers `build_env\Scripts\python.exe` and falls back to the system `python`), or run `python paxinos_gui_qt.py`. The full manual is `使用说明.md` / `使用说明.pdf` one level above. The old tkinter interface is archived in `legacy_tkinter/`; it is no longer run or packaged.
 
 **Layout**
 
@@ -148,12 +148,19 @@ On Windows, double-click `run_gui.bat` (it prefers `build_env\Scripts\python.exe
 | `atlas_nucleus.py` | Nucleus connected-component segmentation, label-ownership block selection and fragment merging, coordinate conversion, merge envelope and member boxes, annotated images |
 | `atlas_search.py`  | Search the whole PDF for pages by abbreviation, full-page rendering and label marking |
 | `paxinos_auto.py`  | Command-line entry point (calibrate / outline / nucleus / all / find) |
-| `paxinos_viewer.py` | Image viewer component shared by the two display panes (search results and annotated image) |
-| `paxinos_gui.py`   | tkinter GUI (result card, two-tab viewer, inline validation, plain-language error panel); shares the measurement logic with the CLI and is the PyInstaller entry point |
-| `gui_theme.py`     | UI theme and widget factories (colours, fonts, cards, field rows, tooltips, icons) |
-| `gui_errors.py`    | Translates exceptions into plain-language error panels and writes diagnostic logs |
-| `run_gui.bat`      | Windows launcher (prefers the Python in `build_env`, falls back to system `python`) |
-| `requirements.txt` | Dependencies: pymupdf, numpy, opencv-python, pillow                  |
+| `paxinos_gui_qt.py` | PySide6/Qt GUI (main window: parameter cards, action bar, result card and two-tab viewers, inline validation, error panel); shares the measurement logic with the CLI |
+| `qt_theme.py`      | Qt theme / QSS and widget factories |
+| `qt_errors.py`     | Error classification, non-blocking error panel and diagnostic logs |
+| `qt_result_card.py` | Qt measurement result card (coordinates, ranges, detailed metrics, copy coordinates) |
+| `paxinos_viewer_qt.py` | Qt image viewer (paging, zoom and pan, label focus) |
+| `run_gui_qt.bat`   | Windows launcher (prefers the Python in `build_env`, falls back to system `python`, pauses on failure) |
+| `build_qt.bat`     | Windows packaging script (calls `build_env\Scripts\python.exe -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`) |
+| `PaxinosMeasure_qt.spec` | PySide6 onedir PyInstaller build spec (entry `paxinos_gui_qt.py`); copies the atlas PDF next to the exe afterwards |
+| `PaxinosMeasure_qt_onefile.spec` | PySide6 onefile (single-file) build spec (same entry point); embeds the atlas PDF in the exe via `datas`; run with `python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec` |
+| `paxinos_gui.py`, `paxinos_viewer.py`, `gui_theme.py`, `gui_errors.py` | Archived tkinter interface implementation, under `legacy_tkinter/`; no longer run or packaged |
+| `run_gui.bat`      | Archived tkinter launcher, under `legacy_tkinter/` |
+| `PaxinosMeasure.spec` | Archived tkinter PyInstaller build spec, under `legacy_tkinter/` (kept for historical reference only) |
+| `requirements.txt` | Dependencies: pymupdf, numpy, opencv-python-headless, pillow, PySide6-Essentials (>=6.8) |
 
 ---
 
@@ -177,16 +184,27 @@ The values agree with the original manual procedure to within 0.02 mm; the diffe
 ```text
 Paxinos_auto/
 ├── paxinos_auto.py
-├── paxinos_gui.py
-├── paxinos_viewer.py
-├── gui_theme.py
-├── gui_errors.py
+├── paxinos_gui_qt.py
+├── paxinos_viewer_qt.py
+├── qt_theme.py
+├── qt_errors.py
+├── qt_result_card.py
 ├── atlas_core.py
 ├── atlas_nucleus.py
 ├── atlas_search.py
-├── run_gui.bat
+├── run_gui_qt.bat
+├── build_qt.bat
+├── PaxinosMeasure_qt.spec
+├── PaxinosMeasure_qt_onefile.spec
 ├── requirements.txt
-├── PaxinosMeasure.spec
+├── legacy_tkinter/                         # archived tkinter interface layer
+│   ├── README.md
+│   ├── paxinos_gui.py
+│   ├── paxinos_viewer.py
+│   ├── gui_theme.py
+│   ├── gui_errors.py
+│   ├── run_gui.bat
+│   └── PaxinosMeasure.spec
 ├── .gitignore
 ├── docs/
 │   ├── README.md
@@ -198,6 +216,6 @@ Paxinos_auto/
 └── output/                                 # generated at runtime
 ```
 
-`使用说明.md` and `使用说明.pdf` live one level above (release files) and are not tracked in this repository. No `PaxinosMeasure.exe` is shipped; build one yourself with PyInstaller using `PaxinosMeasure.spec` if needed.
+`使用说明.md` and `使用说明.pdf` live one level above (release files) and are not tracked in this repository. No `PaxinosMeasure.exe` is committed to the repository (build outputs live in the parent directory). Two packaging forms are available: onedir uses `PaxinosMeasure_qt.spec` (via `build_qt.bat`, i.e. `python -m PyInstaller --noconfirm PaxinosMeasure_qt.spec`) and produces the parent-directory folder `PaxinosMeasure\` (`PaxinosMeasure.exe` + `_internal\` + `resources\` containing the atlas PDF), with the fastest startup; single-file uses `PaxinosMeasure_qt_onefile.spec` (`python -m PyInstaller --noconfirm PaxinosMeasure_qt_onefile.spec`), embeds the atlas PDF in the exe via `datas` and produces the parent-directory `PaxinosMeasure.exe` (single file, about 140 MB, coexisting with `PaxinosMeasure\`); it extracts to a temporary directory on every launch and therefore starts more slowly. The archived `legacy_tkinter/PaxinosMeasure.spec` is the old tkinter spec and is kept for historical reference only; it is no longer used for packaging.
 
 `build_env/` and `dist/` are the local runtime / packaging environment and build output, excluded by `.gitignore`.

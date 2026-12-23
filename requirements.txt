@@ -1,4 +1,5 @@
 pymupdf>=1.24
 numpy>=1.24
-opencv-python>=4.8
+opencv-python-headless>=4.8
 pillow>=10.0
+PySide6-Essentials>=6.8
